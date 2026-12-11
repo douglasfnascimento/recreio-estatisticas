@@ -35,10 +35,14 @@ class Client:
                 {'id': 'B', 'title': 'Discussão B', 'link': 'https://recreiobr.blogspot.com/B', 'posts': 40000, 'isDeleted': False},
                 {'id': 'C', 'title': 'Discussão C', 'link': 'https://recreiobr.blogspot.com/C', 'posts': 1, 'isDeleted': False},
                 {'id': 'D', 'title': 'Excluída', 'posts': 99999, 'isDeleted': True}]}
-        if params['order'] == 'asc':
+        start = timestamp(params['since'])
+        if start >= END - timedelta(days=7):
             return {'code': 0, 'cursor': {'hasNext': False}, 'response': [{**p, 'thread': p['thread']['id']} for p in self.fresh]}
+        eligible = sorted([p for page in self.pages for p in page if timestamp(p['createdAt']) >= start], key=lambda p: timestamp(p['createdAt']))
         index = int(params.get('cursor', '0'))
-        return {'code': 0, 'cursor': {'hasNext': index + 1 < len(self.pages), 'next': str(index + 1)}, 'response': [{**p, 'thread': p['thread']['id']} for p in self.pages[index]]}
+        rows = eligible[index * 2:(index + 1) * 2]
+        return {'code': 0, 'cursor': {'hasNext': (index + 1) * 2 < len(eligible), 'next': str(index + 1)}, 'response': [{**p, 'thread': p['thread']['id']} for p in rows]}
+
 
 
 class PeriodTests(unittest.TestCase):
@@ -63,15 +67,13 @@ class PeriodTests(unittest.TestCase):
     def test_bootstrap_resumes_and_does_not_publish_partial_year(self):
         data = self.collect(pages=1)
         self.assertEqual(data['periods']['week']['status'], 'ready')
-        self.assertEqual(data['periods']['month']['status'], 'collecting')
+        self.assertEqual(data['periods']['month']['status'], 'ready')
         self.assertNotIn('totals', data['periods']['year'])
         data = self.collect(pages=1)
         self.assertEqual(data['periods']['month']['status'], 'ready')
-        self.assertEqual(data['periods']['year']['status'], 'collecting')
-        data = self.collect(pages=1)
         self.assertEqual(data['periods']['year']['status'], 'ready')
-        cursors = [params.get('cursor') for name, params in self.client.calls if name == 'forums/listPosts' and params['order'] == 'desc']
-        self.assertEqual(cursors, [None, '1', '2'])
+        cursors = [params.get('cursor') for name, params in self.client.calls if name == 'forums/listPosts' and timestamp(params['since']) < END - timedelta(days=300)]
+        self.assertEqual(cursors, [None, '1'])
         self.assertEqual(data['periods']['year']['totals']['comments'], 4)
 
     def test_refresh_reconciles_recent_deletions_and_new_comments(self):

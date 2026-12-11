@@ -48,14 +48,16 @@ def open_state(path: Path, forum: str, end: datetime):
       CREATE INDEX IF NOT EXISTS comments_created ON comments(created);
       CREATE TABLE IF NOT EXISTS authors (id TEXT PRIMARY KEY, name TEXT NOT NULL, profile TEXT NOT NULL, avatar TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS cursors (value TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS cursors (period TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(period,value));
     ''')
     meta = dict(db.execute('SELECT key,value FROM meta'))
-    if meta and (meta.get('version') != '1' or meta.get('forum') != forum):
+    if meta and (meta.get('version') != '2' or meta.get('forum') != forum):
         db.close()
         raise StatsError('O índice salvo pertence a outra versão ou fórum.')
     if not meta:
-        values = {'version': '1', 'forum': forum, 'cutoff': iso(end - timedelta(days=365)), 'oldest': iso(end), 'complete': '0', 'cursor': ''}
+        values = {'version': '2', 'forum': forum}
+        for key, days in [('month', 30), ('year', 365)]:
+            values.update({key + '_cutoff': iso(end - timedelta(days=days)), key + '_through': iso(end - timedelta(days=days)), key + '_complete': '0', key + '_cursor': ''})
         with db:
             db.executemany('INSERT INTO meta VALUES (?,?)', values.items())
     return db
@@ -160,35 +162,47 @@ def refresh_week(client, db, forum, end, max_pages=200):
         setmeta(db, syncedAt=iso(end))
 
 
-def backfill(client, db, forum, end, max_pages=300, max_seconds=480):
+def prepare_range(client, db, forum, end, key, max_pages=300, max_seconds=480):
     meta = dict(db.execute('SELECT key,value FROM meta'))
-    if meta['complete'] == '1':
+    if meta[key + '_complete'] == '1':
         return
-    start, oldest = timestamp(meta['cutoff']), timestamp(meta['oldest'])
-    cursor = meta['cursor'] or None
+    start, through = timestamp(meta[key + '_cutoff']), timestamp(meta[key + '_through'])
+    cursor = meta[key + '_cursor'] or None
     began = time.monotonic()
     for page in range(max_pages):
-        # Reservar margem para retries; o limite vale por execução, não por período.
         if time.monotonic() - began >= max_seconds or getattr(client, 'requests', 0) >= getattr(client, 'request_limit', 400) - 10:
             break
-        parameters = {'forum': forum, 'limit': 100, 'order': 'desc', 'include': 'approved', 'since': iso(start)}
+        # since é usado em ordem ascendente, a mesma combinação validada na coleta semanal.
+        parameters = {'forum': forum, 'limit': 100, 'order': 'asc', 'include': 'approved', 'since': iso(start)}
         if cursor:
             parameters['cursor'] = cursor
         rows, following = paging(client.get('forums/listPosts', parameters))
         with db:
             dates = [save_post(db, post, start, end) for post in rows]
+            if dates and max(dates) < start - timedelta(seconds=1):
+                raise StatsError('A API devolveu comentários fora do intervalo solicitado; período não publicado.')
             if dates:
-                oldest = min(oldest, *dates)
+                through = max(through, *dates)
             if following:
-                if following == cursor or db.execute('SELECT 1 FROM cursors WHERE value=?', (following,)).fetchone():
+                if following == cursor or db.execute('SELECT 1 FROM cursors WHERE period=? AND value=?', (key, following)).fetchone():
                     raise StatsError('Cursor de preparação repetido.')
-                db.execute('INSERT INTO cursors VALUES (?)', (following,))
-            setmeta(db, cursor=following or '', oldest=iso(oldest), complete='0' if following else '1')
+                db.execute('INSERT INTO cursors VALUES (?,?)', (key, following))
+            # Uma janela antiga só fica pronta ao terminar a paginação ou alcançar
+            # um trecho mais recente que já foi lido completamente.
+            overlap = through >= end - timedelta(days=7)
+            if key == 'year' and meta['month_complete'] == '1':
+                overlap = overlap or through >= timestamp(meta['month_cutoff'])
+            complete = not following or overlap
+            setmeta(db, **{key + '_cursor': following or '', key + '_through': iso(through), key + '_complete': '1' if complete else '0'})
         if (page + 1) % 25 == 0:
-            print(f'Preparação: {page + 1} páginas nesta execução; cobertura até {iso(oldest)}.', flush=True)
-        if not following:
+            print(f'Preparação de {key}: {page + 1} páginas; leitura até {iso(through)}.', flush=True)
+        if complete:
             break
         cursor = following
+
+
+def backfill(client, db, forum, end, max_pages=300, max_seconds=480):
+    prepare_range(client, db, forum, end, 'year', max_pages, max_seconds)
 
 
 def thread_rows(db, rows):
@@ -204,9 +218,10 @@ def period_summary(db, end, days, tz):
     start = end - timedelta(days=days)
     meta = dict(db.execute('SELECT key,value FROM meta'))
     window = {'startAt': iso(start), 'endAt': iso(end), 'days': days, 'kind': 'rolling'}
-    fresh_week = days == 7 and meta.get('syncedAt') and timestamp(meta['syncedAt']) >= end
-    if not fresh_week and meta['complete'] != '1' and timestamp(meta['oldest']) > start:
-        return {'status': 'collecting', 'window': window, 'coverageStartAt': meta['oldest']}
+    key = {7: 'week', 30: 'month', 365: 'year'}[days]
+    ready = bool(meta.get('syncedAt') and timestamp(meta['syncedAt']) >= end) if days == 7 else meta[key + '_complete'] == '1' or days == 30 and meta['year_complete'] == '1'
+    if not ready:
+        return {'status': 'collecting', 'window': window, 'scannedThroughAt': meta.get(key + '_through')}
     bounds = (int(start.timestamp()), int(end.timestamp()))
     where = 'created>=? AND created<?'
     count, active = db.execute('SELECT count(*),count(DISTINCT author) FROM comments WHERE ' + where, bounds).fetchone()
@@ -228,7 +243,7 @@ def period_summary(db, end, days, tz):
     return result
 
 
-def collect_periods(client, state, forum, end, timezone_name='America/Fortaleza', max_pages=300):
+def collect_periods(client, state, forum, end, timezone_name='America/Fortaleza', max_pages=300, prepare_seconds=480):
     if not re.fullmatch(r'[A-Za-z0-9-]+', forum):
         raise StatsError('Shortname inválido.')
     end = end.astimezone(timezone.utc).replace(microsecond=0)
@@ -237,7 +252,9 @@ def collect_periods(client, state, forum, end, timezone_name='America/Fortaleza'
     try:
         overall = all_time_threads(client, db, forum, end)
         refresh_week(client, db, forum, end)
-        backfill(client, db, forum, end, max_pages)
+        began = time.monotonic()
+        prepare_range(client, db, forum, end, 'month', max_pages, prepare_seconds)
+        backfill(client, db, forum, end, max_pages, max(0, prepare_seconds - (time.monotonic() - began)))
         periods = {key: period_summary(db, end, days, tz) for key, days in PERIODS.items()}
         if periods['week']['status'] != 'ready':
             raise StatsError('A preparação ainda não cobriu a semana; publicação anterior preservada.')
@@ -245,6 +262,9 @@ def collect_periods(client, state, forum, end, timezone_name='America/Fortaleza'
             setmeta(db, syncedAt=iso(end))
             db.execute('DELETE FROM comments WHERE created<?', (int((end - timedelta(days=365)).timestamp()),))
             db.execute('DELETE FROM authors WHERE id NOT IN (SELECT DISTINCT author FROM comments WHERE author IS NOT NULL)')
+        for key in ('month', 'year'):
+            if periods[key]['status'] == 'ready' and periods[key]['totals']['comments'] < periods['week']['totals']['comments']:
+                raise StatsError('Contagem de período maior incompatível com a semana; publicação anterior preservada.')
         periods['all'] = overall
         week = periods['week']
         return {'schemaVersion': 1, 'updatedAt': iso(end), 'timezone': timezone_name, 'window': week['window'],
@@ -256,12 +276,15 @@ def collect_periods(client, state, forum, end, timezone_name='America/Fortaleza'
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--state', type=Path, default=Path('.state/ledger.sqlite'))
+    parser.add_argument('--state', type=Path, default=Path('.state/periods-v2.sqlite'))
     parser.add_argument('--output', type=Path, default=Path('public/stats.json'))
     args = parser.parse_args()
     try:
+        prepare_seconds = int(os.environ.get('STATS_PREPARE_SECONDS', '480'))
+        if not 0 <= prepare_seconds <= 480:
+            raise StatsError('Tempo de preparação inválido.')
         client = DisqusClient(os.environ.get('DISQUS_API_SECRET', ''), os.environ.get('DISQUS_API_KEY', ''))
-        data = collect_periods(client, args.state, os.environ.get('DISQUS_FORUM', 'recreio'), datetime.now(timezone.utc), os.environ.get('STATS_TIMEZONE', 'America/Fortaleza'))
+        data = collect_periods(client, args.state, os.environ.get('DISQUS_FORUM', 'recreio'), datetime.now(timezone.utc), os.environ.get('STATS_TIMEZONE', 'America/Fortaleza'), prepare_seconds=prepare_seconds)
         write_stats(args.output, data)
         (args.output.parent / 'index.html').write_text('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Estatísticas do Recreio</title><h1>Estatísticas do Recreio</h1><a href="stats.json">Abrir stats.json</a></html>')
         print('Estatísticas publicáveis. Períodos: ' + ', '.join(key + '=' + value['status'] for key, value in data['periods'].items()))

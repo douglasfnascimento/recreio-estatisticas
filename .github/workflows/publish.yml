@@ -2,6 +2,12 @@ name: Atualizar estatísticas do Recreio
 
 on:
   workflow_dispatch:
+    inputs:
+      prepare_seconds:
+        description: Tempo de preparação de períodos antigos (0 atualiza apenas semana e geral)
+        type: choice
+        default: '480'
+        options: ['480', '0']
   schedule:
     - cron: '17,47 * * * *'
   push:
@@ -29,9 +35,9 @@ jobs:
       - name: Restaurar índice mínimo de comentários
         uses: actions/cache/restore@v6
         with:
-          path: .state/ledger.sqlite
-          key: recreio-periods-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: recreio-periods-v1-
+          path: .state/periods-v2.sqlite
+          key: recreio-periods-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: recreio-periods-v2-
       - name: Conferir cálculos sem acessar a API
         run: python -m unittest discover -v -p 'test_*.py' 
       - name: Coletar comentários aprovados
@@ -39,13 +45,14 @@ jobs:
           DISQUS_API_SECRET: ${{ secrets.DISQUS_API_SECRET }}
           DISQUS_FORUM: ${{ vars.DISQUS_FORUM || 'recreio' }}
           STATS_TIMEZONE: America/Fortaleza
-        run: python period_stats.py --state .state/ledger.sqlite --output public/stats.json
+          STATS_PREPARE_SECONDS: ${{ inputs.prepare_seconds || '480' }}
+        run: python period_stats.py --state .state/periods-v2.sqlite --output public/stats.json
       - name: Preservar o progresso da preparação
-        if: always() && hashFiles('.state/ledger.sqlite') != ''
+        if: always() && hashFiles('.state/periods-v2.sqlite') != ''
         uses: actions/cache/save@v6
         with:
-          path: .state/ledger.sqlite
-          key: recreio-periods-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .state/periods-v2.sqlite
+          key: recreio-periods-v2-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Preparar publicação
         uses: actions/upload-pages-artifact@v4
         with:
