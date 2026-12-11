@@ -1,4 +1,4 @@
-name: Consulta avulsa de hoje (sem publicação)
+name: Consulta avulsa de thread (sem publicação)
 on:
   workflow_dispatch:
 permissions:
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Consultar somente os comentários aprovados de hoje
+      - name: Consultar thread existente pela URL
         env:
           DISQUS_API_SECRET: ${{ secrets.DISQUS_API_SECRET }}
-        run: python consulta_hoje.py
+        run: python consulta_thread.py
