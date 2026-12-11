@@ -12,7 +12,7 @@ O tema e os backups não fazem parte deste repositório. Nenhum segredo deve ser
 - Participantes ativos e Hall usam IDs de usuários registrados distintos, incluindo moderadores.
   Anônimos entram no total de comentários, sem tentar identificá-los por e-mail/IP.
 - Os Halls apresentam até **15 pessoas**; a lateral do tema continua com cinco da semana e cinco do histórico.
-- `topThreads`: até 15 discussões com mais comentários em cada período. O tema mostra as dez primeiras.
+- `topThreads`: até 15 discussões com mais comentários em cada período. O tema mostra as cinco primeiras.
 - **Todos os tempos:** pagina todas as discussões públicas abertas/fechadas do fórum com `forums/listThreads`
   e ordena pelo campo `posts` informado pelo Disqus. Não filtra pela data de criação da postagem.
   Os totais históricos seguem os contadores do serviço. Não inferimos o número de participantes distintos
