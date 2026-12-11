@@ -110,7 +110,7 @@ def all_time_threads(client, db, forum, end, max_pages=100):
     cursor, seen, counts = None, set(), {}
     with db:
         for _ in range(max_pages):
-            parameters = {'forum': forum, 'limit': 100, 'order': 'desc', 'include': 'open,closed'}
+            parameters = {'forum': forum, 'limit': 100, 'order': 'desc'}
             if cursor:
                 parameters['cursor'] = cursor
             rows, following = paging(client.get('forums/listThreads', parameters))
