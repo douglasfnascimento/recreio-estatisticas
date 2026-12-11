@@ -1,0 +1,54 @@
+name: Atualizar estatísticas do Recreio
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17,47 * * * *'
+  push:
+    branches: [main]
+    paths: ['generate_stats.py', 'test_stats.py', '.github/workflows/publish.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: estatisticas-recreio
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Conferir cálculos sem acessar a API
+        run: python -m unittest -v test_stats.py
+      - name: Coletar comentários aprovados
+        env:
+          DISQUS_API_SECRET: ${{ secrets.DISQUS_API_SECRET }}
+          DISQUS_FORUM: ${{ vars.DISQUS_FORUM || 'recreio' }}
+          STATS_TIMEZONE: America/Fortaleza
+        run: python generate_stats.py --output public/stats.json
+      - name: Preparar publicação
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+
+  publish:
+    needs: collect
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

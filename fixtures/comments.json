@@ -1,0 +1,26 @@
+{
+  "asOf": "2026-12-11T15:00:00Z",
+  "pages": [
+    {
+      "code": 0,
+      "cursor": {"hasNext": true, "next": "1"},
+      "response": [
+        {"id": "1", "createdAt": "2026-12-04T15:00:00", "isApproved": true, "isDeleted": false, "isSpam": false, "author": {"id": "10", "name": "Ana", "email": "nao-publicar@example.invalid"}, "thread": {"id": "A", "title": "Futebol &amp; conversa", "link": "https://recreiobr.blogspot.com/2026/12/exemplo.html"}, "message": "Não publicar o texto do comentário", "ipAddress": "192.0.2.1"},
+        {"id": "2", "createdAt": "2026-12-11T00:00:00Z", "isApproved": true, "author": {"id": "20", "name": "Bruno"}, "thread": {"id": "A", "title": "Futebol &amp; conversa", "link": "https://recreiobr.blogspot.com/2026/12/exemplo.html"}},
+        {"id": "3", "createdAt": "2026-12-11T00:30:00Z", "isApproved": true, "author": {"id": "10", "name": "Ana"}, "thread": {"id": "A", "title": "Futebol &amp; conversa", "link": "https://recreiobr.blogspot.com/2026/12/exemplo.html"}},
+        {"id": "6", "createdAt": "2026-12-04T14:59:59Z", "isApproved": true, "author": {"id": "20", "name": "Bruno"}, "thread": "A"}
+      ]
+    },
+    {
+      "code": 0,
+      "cursor": {"hasNext": false, "next": "2"},
+      "response": [
+        {"id": "2", "createdAt": "2026-12-11T00:00:00Z", "isApproved": true, "author": {"id": "20", "name": "Bruno"}, "thread": "A"},
+        {"id": "4", "createdAt": "2026-12-11T01:15:00Z", "isApproved": true, "author": {"name": "Visitante", "isAnonymous": true}, "thread": {"id": "B", "title": "Outra conversa", "link": "https://recreiobr.blogspot.com/2026/12/outro-exemplo.html"}},
+        {"id": "5", "createdAt": "2026-12-11T00:00:00Z", "isApproved": false, "author": {"id": "20", "name": "Bruno"}, "thread": "A"},
+        {"id": "7", "createdAt": "2026-12-11T15:00:00Z", "isApproved": true, "author": {"id": "20", "name": "Bruno"}, "thread": "A"},
+        {"id": "8", "createdAt": "2026-12-11T00:45:00Z", "isApproved": true, "author": {"id": "10", "name": "Ana"}, "thread": {"id": "A", "title": "Futebol &amp; conversa", "link": "https://recreiobr.blogspot.com/2026/12/exemplo.html"}}
+      ]
+    }
+  ]
+}
