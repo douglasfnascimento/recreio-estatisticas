@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
+import time
 from zoneinfo import ZoneInfo
 
 from generate_stats import DisqusClient, StatsError, disqus_url, iso, public_url, timestamp, write_stats
@@ -159,15 +160,16 @@ def refresh_week(client, db, forum, end, max_pages=200):
         setmeta(db, syncedAt=iso(end))
 
 
-def backfill(client, db, forum, end, max_pages=300):
+def backfill(client, db, forum, end, max_pages=300, max_seconds=480):
     meta = dict(db.execute('SELECT key,value FROM meta'))
     if meta['complete'] == '1':
         return
     start, oldest = timestamp(meta['cutoff']), timestamp(meta['oldest'])
     cursor = meta['cursor'] or None
-    for _ in range(max_pages):
+    began = time.monotonic()
+    for page in range(max_pages):
         # Reservar margem para retries; o limite vale por execução, não por período.
-        if getattr(client, 'requests', 0) >= getattr(client, 'request_limit', 400) - 10:
+        if time.monotonic() - began >= max_seconds or getattr(client, 'requests', 0) >= getattr(client, 'request_limit', 400) - 10:
             break
         parameters = {'forum': forum, 'limit': 100, 'order': 'desc', 'include': 'approved', 'related': 'thread', 'since': iso(start)}
         if cursor:
@@ -182,6 +184,8 @@ def backfill(client, db, forum, end, max_pages=300):
                     raise StatsError('Cursor de preparação repetido.')
                 db.execute('INSERT INTO cursors VALUES (?)', (following,))
             setmeta(db, cursor=following or '', oldest=iso(oldest), complete='0' if following else '1')
+        if (page + 1) % 25 == 0:
+            print(f'Preparação: {page + 1} páginas nesta execução; cobertura até {iso(oldest)}.', flush=True)
         if not following:
             break
         cursor = following

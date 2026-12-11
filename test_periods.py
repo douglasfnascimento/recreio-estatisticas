@@ -106,6 +106,16 @@ class PeriodTests(unittest.TestCase):
         self.client.pages[1].append(copy.deepcopy(self.client.pages[0][0]))
         self.assertEqual(self.collect()['periods']['year']['totals']['comments'], 4)
 
+    def test_backfill_time_budget_yields_without_losing_ready_week(self):
+        self.collect(pages=0)
+        db = open_state(self.path, 'recreio', END)
+        self.addCleanup(db.close)
+        calls = len(self.client.calls)
+        backfill(self.client, db, 'recreio', END, max_seconds=0)
+        self.assertEqual(len(self.client.calls), calls)
+        self.assertEqual(period_summary(db, END, 7, ZoneInfo('America/Fortaleza'))['status'], 'ready')
+        self.assertEqual(period_summary(db, END, 365, ZoneInfo('America/Fortaleza'))['status'], 'collecting')
+
     def test_state_from_another_forum_is_refused(self):
         self.collect()
         with self.assertRaises(StatsError):

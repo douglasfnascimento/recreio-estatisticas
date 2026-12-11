@@ -24,7 +24,7 @@ O tema e os backups não fazem parte deste repositório. Nenhum segredo deve ser
 
 `period_stats.py` mantém um índice SQLite mínimo em `.state/ledger.sqlite`. Consulta comentários aprovados,
 sem escrever/moderar nada no Disqus. O primeiro carregamento lê do mais recente para o mais antigo,
-limitado a 300 páginas de 100 por execução. O cursor e o progresso ficam salvos em **GitHub Actions Cache**.
+limitado a 300 páginas de 100 e oito minutos de preparação por execução. O cursor e o progresso ficam salvos em **GitHub Actions Cache**.
 As próximas execuções retomam essa leitura. Não é necessário contratar outro servidor.
 
 A semana é relida completamente em cada execução para incluir comentários novos e reconciliar exclusões
@@ -112,7 +112,7 @@ Python 3.11+, biblioteca padrão:
 python3 -m unittest discover -v -p 'test_*.py'
 ```
 
-22 testes cobrem o contrato semanal legado, janelas, retomada por cursor, deduplicação, moderação,
+23 testes cobrem o contrato semanal legado, janelas, retomada por cursor, deduplicação, moderação,
 rollback de leitura incompleta, ausência de conteúdo privado no índice e preparação sem números parciais.
 O antigo `generate_stats.py --fixture fixtures/comments.json` continua disponível para teste explícito;
 fixtures nunca são fallback de uma falha de coleta real.
