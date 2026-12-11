@@ -3,3 +3,6 @@
 public/
 __pycache__/
 *.tmp
+
+.state/
+*.sqlite

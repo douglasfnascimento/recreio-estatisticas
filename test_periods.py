@@ -1,0 +1,127 @@
+import copy
+from datetime import timedelta
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from generate_stats import StatsError, iso, timestamp
+from period_stats import backfill, collect_periods, open_state, paging, period_summary, refresh_week
+from zoneinfo import ZoneInfo
+
+END = timestamp('2026-12-11T15:00:00Z')
+
+
+def post(pid, days, author='10', thread='A'):
+    return {'id': str(pid), 'createdAt': iso(END - timedelta(days=days)), 'isApproved': True,
+            'author': {'id': author, 'name': 'Ana', 'profileUrl': 'https://disqus.com/by/ana/', 'avatar': {'cache': 'https://c.disquscdn.com/ana.jpg'}, 'email': 'nao-publicar@example.invalid'},
+            'thread': {'id': thread, 'title': 'Discussão ' + thread, 'link': 'https://recreiobr.blogspot.com/' + thread},
+            'message': 'Não guardar este texto', 'ipAddress': '192.0.2.1'}
+
+
+class Client:
+    def __init__(self):
+        self.pages = [[post(1, 1), post(2, 8)], [post(3, 31, author='20', thread='B')], [post(4, 364, thread='C')]]
+        self.fresh = [post(1, 1)]
+        self.calls = []
+        self.requests, self.request_limit = 0, 400
+
+    def get(self, endpoint, params):
+        self.calls.append((endpoint, params.copy()))
+        self.requests += 1
+        if endpoint == 'forums/listThreads':
+            return {'code': 0, 'cursor': {'hasNext': False}, 'response': [
+                {'id': 'A', 'title': 'Discussão A', 'link': 'https://recreiobr.blogspot.com/A', 'posts': 30000, 'isDeleted': False},
+                {'id': 'B', 'title': 'Discussão B', 'link': 'https://recreiobr.blogspot.com/B', 'posts': 40000, 'isDeleted': False},
+                {'id': 'D', 'title': 'Excluída', 'posts': 99999, 'isDeleted': True}]}
+        if params['order'] == 'asc':
+            return {'code': 0, 'cursor': {'hasNext': False}, 'response': self.fresh}
+        index = int(params.get('cursor', '0'))
+        return {'code': 0, 'cursor': {'hasNext': index + 1 < len(self.pages), 'next': str(index + 1)}, 'response': self.pages[index]}
+
+
+class PeriodTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / 'ledger.sqlite'
+        self.client = Client()
+
+    def collect(self, pages=300, end=END):
+        return collect_periods(self.client, self.path, 'recreio', end, max_pages=pages)
+
+    def test_periods_count_activity_in_window_not_thread_lifetime(self):
+        data = self.collect()
+        self.assertEqual([data['periods'][key]['totals']['comments'] for key in ('week', 'month', 'year', 'all')], [1, 2, 4, 70000])
+        self.assertEqual(data['periods']['year']['totals']['activeCommenters'], 2)
+        self.assertEqual(data['periods']['all']['topThreads'][0]['comments'], 40000)
+        self.assertEqual(data['periods']['month']['topThreads'][0]['comments'], 2)
+        self.assertIsNone(data['periods']['all']['totals']['activeCommenters'])
+        self.assertEqual(sum(data['byHour']), data['totals']['comments'])
+
+    def test_bootstrap_resumes_and_does_not_publish_partial_year(self):
+        data = self.collect(pages=1)
+        self.assertEqual(data['periods']['week']['status'], 'ready')
+        self.assertEqual(data['periods']['month']['status'], 'collecting')
+        self.assertNotIn('totals', data['periods']['year'])
+        data = self.collect(pages=1)
+        self.assertEqual(data['periods']['month']['status'], 'ready')
+        self.assertEqual(data['periods']['year']['status'], 'collecting')
+        data = self.collect(pages=1)
+        self.assertEqual(data['periods']['year']['status'], 'ready')
+        cursors = [params.get('cursor') for name, params in self.client.calls if name == 'forums/listPosts' and params['order'] == 'desc']
+        self.assertEqual(cursors, [None, '1', '2'])
+        self.assertEqual(data['periods']['year']['totals']['comments'], 4)
+
+    def test_refresh_reconciles_recent_deletions_and_new_comments(self):
+        self.collect()
+        self.client.fresh = [post(5, .5, author='30')]
+        data = self.collect(end=END + timedelta(hours=1))
+        self.assertEqual(data['totals']['comments'], 1)
+        self.assertEqual(data['periods']['year']['totals']['comments'], 4)
+        self.assertEqual(data['topCommenters'][0]['profileUrl'], 'https://disqus.com/by/ana/')
+
+    def test_state_contains_only_whitelisted_public_index_fields(self):
+        data = self.collect()
+        encoded = json.dumps(data)
+        raw = self.path.read_bytes()
+        for secret in ('nao-publicar@example.invalid', '192.0.2.1', 'Não guardar este texto'):
+            self.assertNotIn(secret, encoded)
+            self.assertNotIn(secret.encode(), raw)
+
+    def test_missing_cursor_cannot_mark_a_period_complete(self):
+        with self.assertRaises(StatsError):
+            paging({'code': 0, 'response': [], 'cursor': {'hasNext': True}})
+
+    def test_duplicate_comment_ids_do_not_inflate_totals(self):
+        self.client.pages[1].append(copy.deepcopy(self.client.pages[0][0]))
+        self.assertEqual(self.collect()['periods']['year']['totals']['comments'], 4)
+
+    def test_state_from_another_forum_is_refused(self):
+        self.collect()
+        with self.assertRaises(StatsError):
+            collect_periods(self.client, self.path, 'outro-forum', END)
+
+    def test_failed_refresh_rolls_back_removal_of_previous_week(self):
+        self.collect()
+        db = open_state(self.path, 'recreio', END)
+        self.addCleanup(db.close)
+        original = self.client.get
+        self.client.get = lambda endpoint, params: {'code': 0, 'response': [], 'cursor': {'hasNext': True}}
+        with self.assertRaises(StatsError):
+            refresh_week(self.client, db, 'recreio', END)
+        self.client.get = original
+        self.assertEqual(period_summary(db, END, 7, ZoneInfo('America/Fortaleza'))['totals']['comments'], 1)
+
+    def test_repeated_backfill_cursor_does_not_mark_year_ready(self):
+        self.collect(pages=1)
+        db = open_state(self.path, 'recreio', END)
+        self.addCleanup(db.close)
+        self.client.get = lambda endpoint, params: {'code': 0, 'response': [], 'cursor': {'hasNext': True, 'next': '1'}}
+        with self.assertRaises(StatsError):
+            backfill(self.client, db, 'recreio', END)
+        self.assertEqual(period_summary(db, END, 365, ZoneInfo('America/Fortaleza'))['status'], 'collecting')
+
+
+if __name__ == '__main__':
+    unittest.main()

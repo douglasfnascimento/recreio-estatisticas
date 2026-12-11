@@ -6,7 +6,7 @@ on:
     - cron: '17,47 * * * *'
   push:
     branches: [main]
-    paths: ['generate_stats.py', 'test_stats.py', '.github/workflows/publish.yml']
+    paths: ['*.py', '.github/workflows/publish.yml']
 
 permissions:
   contents: read
@@ -26,14 +26,26 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Restaurar índice mínimo de comentários
+        uses: actions/cache/restore@v6
+        with:
+          path: .state/ledger.sqlite
+          key: recreio-periods-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: recreio-periods-v1-
       - name: Conferir cálculos sem acessar a API
-        run: python -m unittest -v test_stats.py
+        run: python -m unittest discover -v -p 'test_*.py' 
       - name: Coletar comentários aprovados
         env:
           DISQUS_API_SECRET: ${{ secrets.DISQUS_API_SECRET }}
           DISQUS_FORUM: ${{ vars.DISQUS_FORUM || 'recreio' }}
           STATS_TIMEZONE: America/Fortaleza
-        run: python generate_stats.py --output public/stats.json
+        run: python period_stats.py --state .state/ledger.sqlite --output public/stats.json
+      - name: Preservar o progresso da preparação
+        if: always() && hashFiles('.state/ledger.sqlite') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: .state/ledger.sqlite
+          key: recreio-periods-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Preparar publicação
         uses: actions/upload-pages-artifact@v4
         with:

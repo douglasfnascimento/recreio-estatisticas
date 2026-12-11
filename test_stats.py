@@ -58,7 +58,7 @@ class StatsTests(unittest.TestCase):
         self.assertNotIn('profileUrl', row)
         self.assertNotIn('avatar', row)
 
-    def test_weekly_ranking_has_twenty_people_instead_of_five(self):
+    def test_weekly_ranking_has_fifteen_people(self):
         template = self.fixture['pages'][0]['response'][0]
         rows = []
         for i in range(25):
@@ -68,9 +68,9 @@ class StatsTests(unittest.TestCase):
         fixture = {'pages': [{'code': 0, 'cursor': {'hasNext': False}, 'response': rows}]}
         stats = self.collect(fixture)
         self.assertEqual(stats['totals']['activeCommenters'], 25)
-        self.assertEqual(len(stats['topCommenters']), 20)
+        self.assertEqual(len(stats['topCommenters']), 15)
         self.assertEqual(stats['topCommenters'][0]['name'], 'Pessoa 00')
-        self.assertEqual(stats['topCommenters'][-1]['name'], 'Pessoa 19')
+        self.assertEqual(stats['topCommenters'][-1]['name'], 'Pessoa 14')
 
     def test_homonyms_use_user_id_and_anonymous_are_not_unique_profiles(self):
         self.fixture['pages'][0]['response'][1]['author']['name'] = 'Ana'

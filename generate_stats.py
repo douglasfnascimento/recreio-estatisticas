@@ -68,7 +68,7 @@ class DisqusClient:
 
     def get(self, endpoint: str, parameters: dict) -> dict:
         # Endpoints fixos; o coletor não executa POST, moderação ou alterações de threads.
-        if endpoint not in ('forums/listPosts', 'threads/details'):
+        if endpoint not in ('forums/listPosts', 'threads/details', 'forums/listThreads'):
             raise StatsError('Endpoint não permitido.')
         url = 'https://disqus.com/api/3.0/' + endpoint + '.json?' + urlencode({**parameters, **self.credentials})
         for attempt in range(3):
@@ -202,7 +202,7 @@ def collect_stats(client, forum: str, end: datetime, timezone_name: str = 'Ameri
         if not isinstance(title, str):
             raise StatsError('Título de discussão inválido.')
         longest = {'title': html.unescape(title), 'url': public_url(thread.get('link')), 'comments': thread_counts[winner]}
-    ranking = sorted(authors, key=lambda key: (-authors[key], author_names[key].casefold(), key))[:20]
+    ranking = sorted(authors, key=lambda key: (-authors[key], author_names[key].casefold(), key))[:15]
     return {
         'schemaVersion': 1, 'updatedAt': iso(end), 'timezone': timezone_name,
         'window': {'startAt': iso(start), 'endAt': iso(end), 'days': 7, 'kind': 'rolling'},
