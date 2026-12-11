@@ -2,7 +2,11 @@
 
 Este diretório é um projeto independente: publique **somente seu conteúdo** em um repositório dedicado,
 por exemplo `recreio-estatisticas`. Não é necessário publicar o tema, backups do Blogger ou dados de posts.
-O código está pronto e testado com dados fictícios. A coleta real e o agendamento ainda precisam ser ativados.
+Ativado em **11/12/2026** em [douglasfnascimento/recreio-estatisticas](https://github.com/douglasfnascimento/recreio-estatisticas).
+A primeira coleta real e publicação foram concluídas com sucesso; workflow ativo a cada aproximadamente 30 minutos.
+JSON: <https://douglasfnascimento.github.io/recreio-estatisticas/stats.json>.
+Conectado somente ao [blog de teste](https://recreiotest.blogspot.com/p/estatisticas.html); o blog real não foi alterado.
+Os passos abaixo servem para manutenção ou instalação em outro repositório.
 
 ## Como funciona
 
@@ -51,7 +55,7 @@ A fonte Pages deve ser configurada antes da primeira publicação, conforme a
 No blog **de teste**, abra **Layout → Config** e altere apenas:
 
 ```text
-STATS_JSON_URL=https://SEU_USUARIO.github.io/recreio-estatisticas/stats.json
+STATS_JSON_URL=https://douglasfnascimento.github.io/recreio-estatisticas/stats.json
 ```
 
 Use a URL realmente fornecida pelo Pages. Não cole chaves nesse gadget. Abra a página Estatísticas e
@@ -109,9 +113,9 @@ O workflow é a forma recomendada de execução contínua.
 
 ## VERIFICAR antes de considerar ativo
 
-- [ ] Aplicação e chave disponíveis na conta proprietária do fórum.
-- [ ] Uma coleta real termina sem erros, cursors truncados ou limite de páginas.
+- [x] Aplicação e chave disponíveis na conta proprietária do fórum, com acesso padrão Read only.
+- [x] Primeira coleta real completa: execução 48790094309, 5.204 comentários, 22 participantes e 20 perfis no ranking.
 - [ ] Comparar uma amostra de comentários/horários e os totais com o Disqus.
-- [ ] Publicação Pages e leitura CORS no blog de teste.
+- [x] Publicação Pages, HTTP 200, CORS e leitura real no blog de teste.
 - [ ] Segunda execução agendada atualiza `updatedAt` e preserva a chave fora dos artefatos.
 - [ ] Definições de semana móvel e exclusão de anônimos do Hall aprovadas editorialmente.
