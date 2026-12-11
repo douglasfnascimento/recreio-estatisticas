@@ -33,11 +33,12 @@ class Client:
             return {'code': 0, 'cursor': {'hasNext': False}, 'response': [
                 {'id': 'A', 'title': 'Discussão A', 'link': 'https://recreiobr.blogspot.com/A', 'posts': 30000, 'isDeleted': False},
                 {'id': 'B', 'title': 'Discussão B', 'link': 'https://recreiobr.blogspot.com/B', 'posts': 40000, 'isDeleted': False},
+                {'id': 'C', 'title': 'Discussão C', 'link': 'https://recreiobr.blogspot.com/C', 'posts': 1, 'isDeleted': False},
                 {'id': 'D', 'title': 'Excluída', 'posts': 99999, 'isDeleted': True}]}
         if params['order'] == 'asc':
-            return {'code': 0, 'cursor': {'hasNext': False}, 'response': self.fresh}
+            return {'code': 0, 'cursor': {'hasNext': False}, 'response': [{**p, 'thread': p['thread']['id']} for p in self.fresh]}
         index = int(params.get('cursor', '0'))
-        return {'code': 0, 'cursor': {'hasNext': index + 1 < len(self.pages), 'next': str(index + 1)}, 'response': self.pages[index]}
+        return {'code': 0, 'cursor': {'hasNext': index + 1 < len(self.pages), 'next': str(index + 1)}, 'response': [{**p, 'thread': p['thread']['id']} for p in self.pages[index]]}
 
 
 class PeriodTests(unittest.TestCase):
@@ -52,7 +53,7 @@ class PeriodTests(unittest.TestCase):
 
     def test_periods_count_activity_in_window_not_thread_lifetime(self):
         data = self.collect()
-        self.assertEqual([data['periods'][key]['totals']['comments'] for key in ('week', 'month', 'year', 'all')], [1, 2, 4, 70000])
+        self.assertEqual([data['periods'][key]['totals']['comments'] for key in ('week', 'month', 'year', 'all')], [1, 2, 4, 70001])
         self.assertEqual(data['periods']['year']['totals']['activeCommenters'], 2)
         self.assertEqual(data['periods']['all']['topThreads'][0]['comments'], 40000)
         self.assertEqual(data['periods']['month']['topThreads'][0]['comments'], 2)

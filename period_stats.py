@@ -143,7 +143,7 @@ def refresh_week(client, db, forum, end, max_pages=200):
     with db:
         db.execute('DELETE FROM comments WHERE created>=?', (int(start.timestamp()),))
         for _ in range(max_pages):
-            parameters = {'forum': forum, 'limit': 100, 'order': 'asc', 'include': 'approved', 'related': 'thread', 'since': iso(start)}
+            parameters = {'forum': forum, 'limit': 100, 'order': 'asc', 'include': 'approved', 'since': iso(start)}
             if cursor:
                 parameters['cursor'] = cursor
             rows, following = paging(client.get('forums/listPosts', parameters))
@@ -171,7 +171,7 @@ def backfill(client, db, forum, end, max_pages=300, max_seconds=480):
         # Reservar margem para retries; o limite vale por execução, não por período.
         if time.monotonic() - began >= max_seconds or getattr(client, 'requests', 0) >= getattr(client, 'request_limit', 400) - 10:
             break
-        parameters = {'forum': forum, 'limit': 100, 'order': 'desc', 'include': 'approved', 'related': 'thread', 'since': iso(start)}
+        parameters = {'forum': forum, 'limit': 100, 'order': 'desc', 'include': 'approved', 'since': iso(start)}
         if cursor:
             parameters['cursor'] = cursor
         rows, following = paging(client.get('forums/listPosts', parameters))
