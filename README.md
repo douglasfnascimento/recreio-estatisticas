@@ -22,16 +22,20 @@ O tema e os backups não fazem parte deste repositório. Nenhum segredo deve ser
 
 ## Como funciona a preparação do ano
 
-`period_stats.py` mantém um índice SQLite mínimo em `.state/ledger.sqlite`. Consulta comentários aprovados,
-sem escrever/moderar nada no Disqus. O primeiro carregamento lê do mais recente para o mais antigo,
+`period_stats.py` mantém um índice SQLite mínimo em `.state/periods-v2.sqlite`. Consulta comentários aprovados,
+sem escrever/moderar nada no Disqus. O primeiro carregamento lê em ordem crescente a partir do início de cada janela,
 limitado a 300 páginas de 100 e oito minutos de preparação por execução. O cursor e o progresso ficam salvos em **GitHub Actions Cache**.
-As próximas execuções retomam essa leitura. Não é necessário contratar outro servidor.
+As próximas execuções retomam essa leitura. A ordem é ascendente a partir do início da janela;
+`scannedThroughAt` indica a data já alcançada. O cache v2 separa os cursores de mês e ano. Não é necessário contratar outro servidor.
 
 A semana é relida completamente em cada execução para incluir comentários novos e reconciliar exclusões
-recentes. O cache deduplica por ID. Assim que a leitura alcança o começo de um período, esse período passa
-a `ready`. Antes disso, o JSON marca `collecting`, com `coverageStartAt`, **sem publicar contagens parciais
+recentes. O cache deduplica por ID. Assim que a leitura alcança a faixa recente já coberta por inteiro, esse período passa
+a `ready`. Antes disso, o JSON marca `collecting`, com `scannedThroughAt`, **sem publicar contagens parciais
 como se estivessem completas**. O tema exibe uma mensagem e a data alcançada. O tempo da carga inicial
 depende do volume, da latência e da cota; o ano pode precisar de várias execuções.
+
+Se a coleta ficar mais de sete dias sem atualização válida, as janelas antigas são invalidadas e
+preparadas novamente para não deixar um intervalo sem cobertura.
 
 O índice conserva IDs públicos de comentário/autor/discussão, datas e metadados públicos de perfil e
 postagem. Isso permite deduplicação e cálculos das três janelas. Não guarda mensagens, e-mails, IPs,
@@ -49,7 +53,8 @@ provoca nova preparação, com indicação visível; não faz o sistema estimar 
 Horários podem atrasar. O coletor mantém limite de **400 tentativas HTTP por execução**, incluindo retries;
 a preparação reserva margem e continua depois. O limite padrão documentado do Disqus é de 1.000/h;
 outros consumidores da mesma aplicação também contam. Evite disparar várias cargas manuais seguidas.
-Falhas preservam a publicação anterior; o progresso validado do índice é salvo mesmo se o job falhar.
+Falhas na leitura principal preservam a publicação anterior. Uma pausa transitória por rede/cota durante
+a preparação mantém os períodos completos e deixa os restantes como `collecting`; o progresso validado do índice é salvo mesmo se o job falhar.
 
 Apenas `public/` é enviado a GitHub Pages. A chave vem de `DISQUS_API_SECRET` no ambiente do job e nunca
 entra no índice ou no JSON. Não há execução com Secret em eventos de pull requests.
@@ -99,7 +104,7 @@ No histórico: `window.kind=all`, `days/startAt=null`, `activeCommenters=null` e
 nesse período, pois o Hall histórico vem do widget público. Um período em preparação só publica:
 
 ```json
-{ "status": "collecting", "coverageStartAt": "2026-07-01T00:00:00Z", "window": { "days": 365, "kind": "rolling" } }
+{ "status": "collecting", "scannedThroughAt": "2026-07-01T00:00:00Z", "window": { "days": 365, "kind": "rolling" } }
 ```
 
 Campos adicionais são ignorados. O tema valida números, URLs e tipos e insere textos com `textContent`.
@@ -112,12 +117,20 @@ Python 3.11+, biblioteca padrão:
 python3 -m unittest discover -v -p 'test_*.py'
 ```
 
-23 testes cobrem o contrato semanal legado, janelas, retomada por cursor, deduplicação, moderação,
+26 testes cobrem o contrato semanal legado, janelas, retomada por cursor, deduplicação, moderação,
 rollback de leitura incompleta, ausência de conteúdo privado no índice e preparação sem números parciais.
 O antigo `generate_stats.py --fixture fixtures/comments.json` continua disponível para teste explícito;
 fixtures nunca são fallback de uma falha de coleta real.
 
 ## Referências e VERIFICAR
+
+Publicação conferida em **11/12/2026, 10:54:15 (America/Fortaleza)**: semana pronta com 5.221 comentários,
+22 participantes e três publicações; mês pronto com 21.393 comentários, 27 participantes e oito publicações;
+histórico pronto com 2.907.342 comentários em 2.723 discussões com comentários. O ano está `collecting`,
+com leitura até 21/12/2025 02:58:31 UTC, sem publicar totais parciais. A execução
+[48796653654](https://github.com/douglasfnascimento/recreio-estatisticas/actions/runs/48796653654)
+confirmou restauração e gravação do cache v2. O Pages mantém cache HTTP de dez minutos; além do cache
+local de cinco minutos do tema, isso pode adiar a visualização de uma atualização recente.
 
 - [forums/listPosts](https://disqus.com/api/docs/forums/listPosts/) — data, aprovação, cursor e até 100 itens.
 - [forums/listThreads](https://disqus.com/api/docs/forums/listThreads/) — todas as discussões e contadores públicos.
@@ -125,6 +138,6 @@ fixtures nunca são fallback de uma falha de coleta real.
 - [GitHub Actions Cache](https://github.com/actions/cache) — cache retomável; pode ser removido/expirar.
 - [Registro de aplicação](https://help.disqus.com/en/articles/1717083-how-to-create-an-api-application).
 
-Verificar: primeira publicação dos novos períodos, retomada automática do cache, conclusão da carga anual
-e comparação editorial de uma amostra de datas/contagens com o Disqus. Confira o estado `ready/collecting`
+Verificar: primeira execução disparada pelo cron, conclusão da carga anual, destinos de URLs históricas
+no domínio antigo e comparação editorial de uma amostra de datas/contagens com o Disqus. Confira o estado `ready/collecting`
 no JSON antes de considerar um período completo. Datas da API sem offset são tratadas como UTC.
