@@ -200,7 +200,8 @@ def period_summary(db, end, days, tz):
     start = end - timedelta(days=days)
     meta = dict(db.execute('SELECT key,value FROM meta'))
     window = {'startAt': iso(start), 'endAt': iso(end), 'days': days, 'kind': 'rolling'}
-    if meta['complete'] != '1' and timestamp(meta['oldest']) > start:
+    fresh_week = days == 7 and meta.get('syncedAt') and timestamp(meta['syncedAt']) >= end
+    if not fresh_week and meta['complete'] != '1' and timestamp(meta['oldest']) > start:
         return {'status': 'collecting', 'window': window, 'coverageStartAt': meta['oldest']}
     bounds = (int(start.timestamp()), int(end.timestamp()))
     where = 'created>=? AND created<?'
@@ -231,9 +232,7 @@ def collect_periods(client, state, forum, end, timezone_name='America/Fortaleza'
     db = open_state(Path(state), forum, end)
     try:
         overall = all_time_threads(client, db, forum, end)
-        meta = dict(db.execute('SELECT key,value FROM meta'))
-        if meta.get('syncedAt'):
-            refresh_week(client, db, forum, end)
+        refresh_week(client, db, forum, end)
         backfill(client, db, forum, end, max_pages)
         periods = {key: period_summary(db, end, days, tz) for key, days in PERIODS.items()}
         if periods['week']['status'] != 'ready':
@@ -241,6 +240,7 @@ def collect_periods(client, state, forum, end, timezone_name='America/Fortaleza'
         with db:
             setmeta(db, syncedAt=iso(end))
             db.execute('DELETE FROM comments WHERE created<?', (int((end - timedelta(days=365)).timestamp()),))
+            db.execute('DELETE FROM authors WHERE id NOT IN (SELECT DISTINCT author FROM comments WHERE author IS NOT NULL)')
         periods['all'] = overall
         week = periods['week']
         return {'schemaVersion': 1, 'updatedAt': iso(end), 'timezone': timezone_name, 'window': week['window'],

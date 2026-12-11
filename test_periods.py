@@ -81,6 +81,15 @@ class PeriodTests(unittest.TestCase):
         self.assertEqual(data['periods']['year']['totals']['comments'], 4)
         self.assertEqual(data['topCommenters'][0]['profileUrl'], 'https://disqus.com/by/ana/')
 
+    def test_week_is_current_even_before_backfill_covers_seven_days(self):
+        data = self.collect(pages=0)
+        self.assertEqual(data['periods']['week']['status'], 'ready')
+        self.assertEqual(data['periods']['month']['status'], 'collecting')
+        self.client.fresh.append(post(7, .1, author='70'))
+        data = self.collect(pages=1, end=END + timedelta(minutes=30))
+        self.assertEqual(data['totals']['comments'], 2)
+        self.assertEqual(data['periods']['year']['status'], 'collecting')
+
     def test_state_contains_only_whitelisted_public_index_fields(self):
         data = self.collect()
         encoded = json.dumps(data)
