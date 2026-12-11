@@ -35,6 +35,8 @@ class Client:
                 {'id': 'B', 'title': 'Discussão B', 'link': 'https://recreiobr.blogspot.com/B', 'posts': 40000, 'isDeleted': False},
                 {'id': 'C', 'title': 'Discussão C', 'link': 'https://recreiobr.blogspot.com/C', 'posts': 1, 'isDeleted': False},
                 {'id': 'D', 'title': 'Excluída', 'posts': 99999, 'isDeleted': True}]}
+        if params.get('order') != 'asc':
+            raise AssertionError('Intervalos de comentários devem usar a ordem ascendente validada.')
         start = timestamp(params['since'])
         if start >= END - timedelta(days=7):
             return {'code': 0, 'cursor': {'hasNext': False}, 'response': [{**p, 'thread': p['thread']['id']} for p in self.fresh]}
@@ -118,6 +120,16 @@ class PeriodTests(unittest.TestCase):
         self.assertEqual(len(self.client.calls), calls)
         self.assertEqual(period_summary(db, END, 7, ZoneInfo('America/Fortaleza'))['status'], 'ready')
         self.assertEqual(period_summary(db, END, 365, ZoneInfo('America/Fortaleza'))['status'], 'collecting')
+
+    def test_out_of_range_api_page_cannot_publish_zero_month_or_year(self):
+        original = self.client.get
+        def wrong_side(endpoint, parameters):
+            if endpoint == 'forums/listPosts' and timestamp(parameters['since']) < END - timedelta(days=300):
+                return {'code': 0, 'cursor': {'hasNext': False}, 'response': [post(999, 400)]}
+            return original(endpoint, parameters)
+        self.client.get = wrong_side
+        with self.assertRaisesRegex(StatsError, 'fora do intervalo'):
+            self.collect()
 
     def test_state_from_another_forum_is_refused(self):
         self.collect()

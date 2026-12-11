@@ -149,8 +149,9 @@ def refresh_week(client, db, forum, end, max_pages=200):
             if cursor:
                 parameters['cursor'] = cursor
             rows, following = paging(client.get('forums/listPosts', parameters))
-            for post in rows:
-                save_post(db, post, start, end)
+            dates = [save_post(db, post, start, end) for post in rows]
+            if dates and max(dates) < start - timedelta(seconds=1):
+                raise StatsError('A API devolveu comentários fora da semana solicitada.')
             if not following:
                 break
             if following == cursor or following in seen:
