@@ -22,6 +22,10 @@ class StatsError(Exception):
     """Mensagem segura: não inclui URL da requisição nem credenciais."""
 
 
+class StatsRetryLater(StatsError):
+    """Falha transitória; uma preparação pode continuar na próxima execução."""
+
+
 def timestamp(value: str) -> datetime:
     if not isinstance(value, str):
         raise StatsError('A API devolveu uma data inválida.')
@@ -65,6 +69,7 @@ class DisqusClient:
         self.credentials = {'api_secret': secret} if secret else {'api_key': public_key}
         self.request_limit = request_limit
         self.requests = 0
+        self.remaining = None
 
     def get(self, endpoint: str, parameters: dict) -> dict:
         # Endpoints fixos; o coletor não executa POST, moderação ou alterações de threads.
@@ -72,6 +77,8 @@ class DisqusClient:
             raise StatsError('Endpoint não permitido.')
         url = 'https://disqus.com/api/3.0/' + endpoint + '.json?' + urlencode({**parameters, **self.credentials})
         for attempt in range(3):
+            if self.remaining is not None and self.remaining <= 0:
+                raise StatsRetryLater('Cota da API esgotada; continuar na próxima execução.')
             self.requests += 1
             if self.requests > self.request_limit:
                 raise StatsError('Limite de requisições desta execução atingido; resultado anterior preservado.')
@@ -79,18 +86,22 @@ class DisqusClient:
                 request = Request(url, headers={'User-Agent': 'Recreio-Estatisticas/1.0', 'Accept': 'application/json'})
                 with urlopen(request, timeout=25) as response:
                     payload = json.loads(response.read())
+                    remaining = response.headers.get('X-Ratelimit-Remaining', '')
+                    if remaining.isdigit():
+                        self.remaining = int(remaining)
             except HTTPError as error:
                 status = error.code
                 if attempt < 2 and (status == 429 or 500 <= status <= 599):
                     retry = error.headers.get('Retry-After', '')
                     time.sleep(min(30, int(retry)) if retry.isdigit() else 2 ** (attempt + 1))
                     continue
-                raise StatsError(f'Disqus respondeu HTTP {status}; resultado anterior preservado.') from None
+                failure = StatsRetryLater if status == 429 or status >= 500 else StatsError
+                raise failure(f'Disqus respondeu HTTP {status}; resultado anterior preservado.') from None
             except (URLError, TimeoutError, OSError, json.JSONDecodeError):
                 if attempt < 2:
                     time.sleep(2 ** (attempt + 1))
                     continue
-                raise StatsError('Não foi possível consultar o Disqus; resultado anterior preservado.') from None
+                raise StatsRetryLater('Não foi possível consultar o Disqus; resultado anterior preservado.') from None
             if not isinstance(payload, dict) or type(payload.get('code')) is not int:
                 raise StatsError('Resposta inválida do Disqus.')
             if payload['code'] != 0:

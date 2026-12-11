@@ -14,7 +14,7 @@ import sys
 import time
 from zoneinfo import ZoneInfo
 
-from generate_stats import DisqusClient, StatsError, disqus_url, iso, public_url, timestamp, write_stats
+from generate_stats import DisqusClient, StatsError, StatsRetryLater, disqus_url, iso, public_url, timestamp, write_stats
 
 PERIODS = {'week': 7, 'month': 30, 'year': 365}
 
@@ -171,7 +171,7 @@ def prepare_range(client, db, forum, end, key, max_pages=300, max_seconds=480):
     cursor = meta[key + '_cursor'] or None
     began = time.monotonic()
     for page in range(max_pages):
-        if time.monotonic() - began >= max_seconds or getattr(client, 'requests', 0) >= getattr(client, 'request_limit', 400) - 10:
+        if time.monotonic() - began >= max_seconds or getattr(client, 'requests', 0) >= getattr(client, 'request_limit', 400) - 10 or getattr(client, 'remaining', None) is not None and client.remaining < 10:
             break
         # since é usado em ordem ascendente, a mesma combinação validada na coleta semanal.
         parameters = {'forum': forum, 'limit': 100, 'order': 'asc', 'include': 'approved', 'since': iso(start)}
@@ -222,7 +222,7 @@ def period_summary(db, end, days, tz):
     key = {7: 'week', 30: 'month', 365: 'year'}[days]
     ready = bool(meta.get('syncedAt') and timestamp(meta['syncedAt']) >= end) if days == 7 else meta[key + '_complete'] == '1' or days == 30 and meta['year_complete'] == '1'
     if not ready:
-        return {'status': 'collecting', 'window': window, 'scannedThroughAt': meta.get(key + '_through')}
+        return {'status': 'collecting', 'window': window, 'scannedThroughAt': meta.get(key + '_through') if meta.get(key + '_through') != meta.get(key + '_cutoff') else None}
     bounds = (int(start.timestamp()), int(end.timestamp()))
     where = 'created>=? AND created<?'
     count, active = db.execute('SELECT count(*),count(DISTINCT author) FROM comments WHERE ' + where, bounds).fetchone()
@@ -251,11 +251,24 @@ def collect_periods(client, state, forum, end, timezone_name='America/Fortaleza'
     tz = ZoneInfo(timezone_name)
     db = open_state(Path(state), forum, end)
     try:
+        meta = dict(db.execute('SELECT key,value FROM meta'))
+        if meta.get('syncedAt') and timestamp(meta['syncedAt']) < end - timedelta(days=7):
+            # Após uma interrupção longa, a leitura semanal não cobriria todo o intervalo ausente.
+            with db:
+                db.execute('DELETE FROM comments')
+                db.execute('DELETE FROM authors')
+                db.execute('DELETE FROM cursors')
+                for key, days in [('month', 30), ('year', 365)]:
+                    cutoff = iso(end - timedelta(days=days))
+                    setmeta(db, **{key + '_cutoff': cutoff, key + '_through': cutoff, key + '_complete': '0', key + '_cursor': ''})
         overall = all_time_threads(client, db, forum, end)
         refresh_week(client, db, forum, end)
         began = time.monotonic()
-        prepare_range(client, db, forum, end, 'month', max_pages, prepare_seconds)
-        backfill(client, db, forum, end, max_pages, max(0, prepare_seconds - (time.monotonic() - began)))
+        try:
+            prepare_range(client, db, forum, end, 'month', max_pages, prepare_seconds)
+            backfill(client, db, forum, end, max_pages, max(0, prepare_seconds - (time.monotonic() - began)))
+        except StatsRetryLater:
+            print('A preparação continuará na próxima execução; somente períodos completos serão publicados.', flush=True)
         periods = {key: period_summary(db, end, days, tz) for key, days in PERIODS.items()}
         if periods['week']['status'] != 'ready':
             raise StatsError('A preparação ainda não cobriu a semana; publicação anterior preservada.')

@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from generate_stats import StatsError, iso, timestamp
+from generate_stats import StatsError, StatsRetryLater, iso, timestamp
 from period_stats import backfill, collect_periods, open_state, paging, period_summary, refresh_week
 from zoneinfo import ZoneInfo
 
@@ -90,6 +90,7 @@ class PeriodTests(unittest.TestCase):
         data = self.collect(pages=0)
         self.assertEqual(data['periods']['week']['status'], 'ready')
         self.assertEqual(data['periods']['month']['status'], 'collecting')
+        self.assertIsNone(data['periods']['month']['scannedThroughAt'])
         self.client.fresh.append(post(7, .1, author='70'))
         data = self.collect(pages=1, end=END + timedelta(minutes=30))
         self.assertEqual(data['totals']['comments'], 2)
@@ -130,6 +131,28 @@ class PeriodTests(unittest.TestCase):
         self.client.get = wrong_side
         with self.assertRaisesRegex(StatsError, 'fora do intervalo'):
             self.collect()
+
+    def test_long_interruption_invalidates_old_complete_windows(self):
+        self.collect()
+        self.client.fresh = [post(100, -7)]
+        data = self.collect(pages=0, end=END + timedelta(days=8))
+        self.assertEqual(data['totals']['comments'], 1)
+        self.assertEqual(data['periods']['month']['status'], 'collecting')
+        self.assertEqual(data['periods']['year']['status'], 'collecting')
+        self.assertNotIn('totals', data['periods']['year'])
+
+    def test_quota_during_year_keeps_ready_week_and_month_without_partial_year(self):
+        original = self.client.get
+        def quota(endpoint, parameters):
+            if endpoint == 'forums/listPosts' and timestamp(parameters['since']) < END - timedelta(days=300):
+                raise StatsRetryLater('Cota temporária')
+            return original(endpoint, parameters)
+        self.client.get = quota
+        data = self.collect()
+        self.assertEqual(data['periods']['week']['status'], 'ready')
+        self.assertEqual(data['periods']['month']['status'], 'ready')
+        self.assertEqual(data['periods']['year']['status'], 'collecting')
+        self.assertNotIn('totals', data['periods']['year'])
 
     def test_state_from_another_forum_is_refused(self):
         self.collect()
