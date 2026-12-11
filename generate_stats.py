@@ -73,7 +73,7 @@ class DisqusClient:
 
     def get(self, endpoint: str, parameters: dict) -> dict:
         # Endpoints fixos; o coletor não executa POST, moderação ou alterações de threads.
-        if endpoint not in ('forums/listPosts', 'threads/details', 'forums/listThreads'):
+        if endpoint not in ('forums/listPosts', 'threads/details', 'forums/listThreads', 'posts/details'):
             raise StatsError('Endpoint não permitido.')
         url = 'https://disqus.com/api/3.0/' + endpoint + '.json?' + urlencode({**parameters, **self.credentials})
         for attempt in range(3):

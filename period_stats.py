@@ -44,18 +44,24 @@ def open_state(path: Path, forum: str, end: datetime):
     db = sqlite3.connect(path)
     db.executescript('''
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, created INTEGER NOT NULL, author TEXT, thread TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS comments (
+        id TEXT PRIMARY KEY,
+        created INTEGER NOT NULL,
+        author TEXT,
+        thread TEXT NOT NULL,
+        likes INTEGER NOT NULL DEFAULT 0
+      );
       CREATE INDEX IF NOT EXISTS comments_created ON comments(created);
       CREATE TABLE IF NOT EXISTS authors (id TEXT PRIMARY KEY, name TEXT NOT NULL, profile TEXT NOT NULL, avatar TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS cursors (period TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(period,value));
     ''')
     meta = dict(db.execute('SELECT key,value FROM meta'))
-    if meta and (meta.get('version') != '2' or meta.get('forum') != forum):
+    if meta and (meta.get('version') != '3' or meta.get('forum') != forum):
         db.close()
         raise StatsError('O índice salvo pertence a outra versão ou fórum.')
     if not meta:
-        values = {'version': '2', 'forum': forum}
+        values = {'version': '3', 'forum': forum}
         for key, days in [('month', 30), ('year', 365)]:
             values.update({key + '_cutoff': iso(end - timedelta(days=days)), key + '_through': iso(end - timedelta(days=days)), key + '_complete': '0', key + '_cursor': ''})
         with db:
@@ -90,6 +96,9 @@ def save_post(db, post, start: datetime, end: datetime):
         return created
     if not start <= created < end:
         return created
+    likes = post.get('likes', 0)
+    if not integer(likes):
+        raise StatsError('Contagem de curtidas inválida na API.')
     thread = post.get('thread')
     tid = save_thread(db, thread) if isinstance(thread, dict) else identifier(thread)
     author = post.get('author')
@@ -105,7 +114,7 @@ def save_post(db, post, start: datetime, end: datetime):
           profile=CASE WHEN excluded.profile!='' THEN excluded.profile ELSE authors.profile END,
           avatar=CASE WHEN excluded.avatar!='' THEN excluded.avatar ELSE authors.avatar END''',
           (aid, html.unescape(name).strip(), disqus_url(author.get('profileUrl')), image))
-    db.execute('INSERT OR REPLACE INTO comments VALUES (?,?,?,?)', (pid, int(created.timestamp()), aid, tid))
+    db.execute('INSERT OR REPLACE INTO comments VALUES (?,?,?,?,?)', (pid, int(created.timestamp()), aid, tid, likes))
     return created
 
 
@@ -171,7 +180,7 @@ def prepare_range(client, db, forum, end, key, max_pages=300, max_seconds=480):
     cursor = meta[key + '_cursor'] or None
     began = time.monotonic()
     for page in range(max_pages):
-        if time.monotonic() - began >= max_seconds or getattr(client, 'requests', 0) >= getattr(client, 'request_limit', 400) - 10 or getattr(client, 'remaining', None) is not None and client.remaining < 10:
+        if time.monotonic() - began >= max_seconds or getattr(client, 'requests', 0) >= getattr(client, 'request_limit', 400) - 45 or getattr(client, 'remaining', None) is not None and client.remaining < 15:
             break
         # since é usado em ordem ascendente, a mesma combinação validada na coleta semanal.
         parameters = {'forum': forum, 'limit': 100, 'order': 'asc', 'include': 'approved', 'since': iso(start)}
@@ -206,6 +215,116 @@ def backfill(client, db, forum, end, max_pages=300, max_seconds=480):
     prepare_range(client, db, forum, end, 'year', max_pages, max_seconds)
 
 
+def plain_comment_text(post: dict, limit: int = 400) -> str:
+    """Extrai texto plano legível do comentário vencedor sem preservar HTML bruto."""
+    raw = post.get('raw_message')
+    if isinstance(raw, str) and raw.strip():
+        text = raw
+    elif isinstance(post.get('message'), str):
+        body = re.sub(r'</p>\s*<p[^>]*>', '\n\n', post['message'], flags=re.IGNORECASE)
+        body = re.sub(r'<br\s*/?>', '\n', body, flags=re.IGNORECASE)
+        text = html.unescape(re.sub(r'<[^>]+>', '', body))
+    else:
+        return ''
+    lines = [re.sub(r'[ \t]+', ' ', line).strip() for line in text.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
+    cleaned = re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
+    if not cleaned:
+        msg = post.get('message', '')
+        if isinstance(msg, str):
+            lower = msg.lower()
+            if '<img' in lower:
+                return '[Imagem / GIF]'
+            if '<a ' in lower:
+                return '[Link]'
+        return ''
+    if len(cleaned) > limit:
+        cut = cleaned[:limit - 1]
+        space = cut.rfind(' ')
+        if space > limit // 2:
+            cut = cut[:space]
+        cleaned = cut.rstrip() + '…'
+    return cleaned
+
+
+def comment_link(detail: dict, thread_url: str, pid: str) -> str:
+    direct = public_url(detail.get('url'))
+    if direct:
+        return direct
+    if thread_url:
+        return thread_url.split('#', 1)[0] + '#comment-' + pid
+    return ''
+
+
+def top_comments(client, db, bounds, post_cache):
+    """Consulta detalhes apenas dos comentários candidatos ao top 10 de upvotes."""
+    if client is None:
+        return []
+    candidates = db.execute('''SELECT id, created, likes, author, thread
+      FROM comments WHERE created>=? AND created<? AND likes>0
+      ORDER BY likes DESC, created DESC, id DESC LIMIT 15''', bounds).fetchall()
+    items = []
+    for pid, created_ts, stored_likes, aid, tid in candidates:
+        if pid not in post_cache:
+            if getattr(client, 'requests', 0) >= getattr(client, 'request_limit', 400) or (getattr(client, 'remaining', None) is not None and client.remaining <= 0):
+                break
+            try:
+                payload = client.get('posts/details', {'post': pid})
+            except StatsRetryLater:
+                break
+            except StatsError:
+                post_cache[pid] = None
+                continue
+            response = payload.get('response') if isinstance(payload, dict) else None
+            if (not isinstance(payload, dict) or payload.get('code') != 0 or not isinstance(response, dict)
+                    or response.get('isApproved') is not True or response.get('isDeleted') is True or response.get('isSpam') is True):
+                post_cache[pid] = None
+                continue
+            post_cache[pid] = response
+        detail = post_cache.get(pid)
+        if not detail:
+            continue
+        raw_likes = detail.get('likes')
+        live_likes = raw_likes if integer(raw_likes) else stored_likes
+        if live_likes <= 0:
+            continue
+        text = plain_comment_text(detail)
+        if not text:
+            continue
+        author = detail.get('author')
+        author_name, profile, avatar = 'Anônimo', '', ''
+        if isinstance(author, dict) and not author.get('isAnonymous') and author.get('id') not in (None, '', 0, '0'):
+            name = author.get('name') or author.get('username') or 'Comentarista sem nome'
+            if isinstance(name, str) and name.strip():
+                author_name = html.unescape(name).strip()
+            profile = disqus_url(author.get('profileUrl'))
+            av = author.get('avatar')
+            avatar = disqus_url(av.get('cache') or av.get('permalink'), avatar=True) if isinstance(av, dict) else ''
+        elif aid:
+            saved_author = db.execute('SELECT name,profile,avatar FROM authors WHERE id=?', (aid,)).fetchone()
+            if saved_author:
+                author_name, profile, avatar = saved_author
+        saved_thread = db.execute('SELECT title,url FROM threads WHERE id=?', (tid,)).fetchone()
+        thread_title, thread_url = saved_thread if saved_thread else ('', '')
+        raw_created = detail.get('createdAt')
+        try:
+            created_iso = iso(timestamp(raw_created)) if isinstance(raw_created, str) else iso(datetime.fromtimestamp(created_ts, timezone.utc))
+        except StatsError:
+            created_iso = iso(datetime.fromtimestamp(created_ts, timezone.utc))
+        items.append({
+            'id': pid,
+            'author': author_name,
+            **({'profileUrl': profile} if profile else {}),
+            **({'avatar': avatar} if avatar else {}),
+            'createdAt': created_iso,
+            'text': text,
+            'upvotes': live_likes,
+            'threadTitle': thread_title,
+            'url': comment_link(detail, thread_url, pid),
+        })
+    items.sort(key=lambda item: (-item['upvotes'], -int(timestamp(item['createdAt']).timestamp()), item['id']))
+    return items[:10]
+
+
 def thread_rows(db, rows):
     result = []
     for tid, count in rows:
@@ -215,7 +334,7 @@ def thread_rows(db, rows):
     return result
 
 
-def period_summary(db, end, days, tz):
+def period_summary(db, end, days, tz, client=None, post_cache=None):
     start = end - timedelta(days=days)
     meta = dict(db.execute('SELECT key,value FROM meta'))
     window = {'startAt': iso(start), 'endAt': iso(end), 'days': days, 'kind': 'rolling'}
@@ -229,12 +348,16 @@ def period_summary(db, end, days, tz):
     threads = db.execute('SELECT thread,count(*) AS n FROM comments WHERE ' + where + ' GROUP BY thread ORDER BY n DESC,thread', bounds).fetchall()
     people = db.execute('''SELECT a.name,count(*) AS n,a.profile,a.avatar FROM comments c JOIN authors a ON a.id=c.author
       WHERE c.created>=? AND c.created<? GROUP BY a.id ORDER BY n DESC,a.name COLLATE NOCASE,a.id LIMIT 15''', bounds).fetchall()
+    upvoted_people = db.execute('''SELECT a.name,SUM(c.likes) AS n,a.profile,a.avatar FROM comments c JOIN authors a ON a.id=c.author
+      WHERE c.created>=? AND c.created<? GROUP BY a.id HAVING n>0 ORDER BY n DESC,a.name COLLATE NOCASE,a.id LIMIT 10''', bounds).fetchall()
     top = thread_rows(db, threads[:15])
     result = {'status': 'ready', 'updatedAt': iso(end), 'window': window,
               'totals': {'comments': count, 'activeCommenters': active, 'activeThreads': len(threads),
                          'longestThread': top[0] if top else {'title': '', 'url': '', 'comments': 0}},
               'topCommenters': [{'name': name, 'comments': n, **({'profileUrl': profile} if profile else {}), **({'avatar': avatar} if avatar else {})} for name, n, profile, avatar in people],
-              'topThreads': top}
+              'topThreads': top,
+              'topUpvotedAuthors': [{'name': name, 'upvotes': n, **({'profileUrl': profile} if profile else {}), **({'avatar': avatar} if avatar else {})} for name, n, profile, avatar in upvoted_people],
+              'topComments': top_comments(client, db, bounds, post_cache if post_cache is not None else {})}
     if days == 7:
         hours = [0] * 24
         for (created,) in db.execute('SELECT created FROM comments WHERE ' + where, bounds):
@@ -269,7 +392,8 @@ def collect_periods(client, state, forum, end, timezone_name='America/Fortaleza'
             backfill(client, db, forum, end, max_pages, max(0, prepare_seconds - (time.monotonic() - began)))
         except StatsRetryLater:
             print('A preparação continuará na próxima execução; somente períodos completos serão publicados.', flush=True)
-        periods = {key: period_summary(db, end, days, tz) for key, days in PERIODS.items()}
+        post_cache = {}
+        periods = {key: period_summary(db, end, days, tz, client=client, post_cache=post_cache) for key, days in PERIODS.items()}
         if periods['week']['status'] != 'ready':
             raise StatsError('A preparação ainda não cobriu a semana; publicação anterior preservada.')
         with db:
@@ -283,14 +407,15 @@ def collect_periods(client, state, forum, end, timezone_name='America/Fortaleza'
         week = periods['week']
         return {'schemaVersion': 1, 'updatedAt': iso(end), 'timezone': timezone_name, 'window': week['window'],
                 'totals': week['totals'], 'byHour': week['byHour'], 'topCommenters': week['topCommenters'],
-                'topThreads': week['topThreads'], 'periods': periods}
+                'topThreads': week['topThreads'], 'topUpvotedAuthors': week['topUpvotedAuthors'],
+                'topComments': week['topComments'], 'periods': periods}
     finally:
         db.close()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--state', type=Path, default=Path('.state/periods-v2.sqlite'))
+    parser.add_argument('--state', type=Path, default=Path('.state/periods-v3.sqlite'))
     parser.add_argument('--output', type=Path, default=Path('public/stats.json'))
     args = parser.parse_args()
     try:

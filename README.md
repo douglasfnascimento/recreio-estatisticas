@@ -22,11 +22,11 @@ O tema e os backups não fazem parte deste repositório. Nenhum segredo deve ser
 
 ## Como funciona a preparação do ano
 
-`period_stats.py` mantém um índice SQLite mínimo em `.state/periods-v2.sqlite`. Consulta comentários aprovados,
+`period_stats.py` mantém um índice SQLite mínimo em `.state/periods-v3.sqlite`. Consulta comentários aprovados,
 sem escrever/moderar nada no Disqus. O primeiro carregamento lê em ordem crescente a partir do início de cada janela,
 limitado a 300 páginas de 100 e oito minutos de preparação por execução. O cursor e o progresso ficam salvos em **GitHub Actions Cache**.
 As próximas execuções retomam essa leitura. A ordem é ascendente a partir do início da janela;
-`scannedThroughAt` indica a data já alcançada. O cache v2 separa os cursores de mês e ano. Não é necessário contratar outro servidor.
+`scannedThroughAt` indica a data já alcançada. O cache v3 separa os cursores de mês e ano e guarda o total de `likes` (upvotes) de cada comentário. Não é necessário contratar outro servidor.
 
 A semana é relida completamente em cada execução para incluir comentários novos e reconciliar exclusões
 recentes. O cache deduplica por ID. Assim que a leitura alcança a faixa recente já coberta por inteiro, esse período passa
@@ -37,9 +37,9 @@ depende do volume, da latência e da cota; o ano pode precisar de várias execu�
 Se a coleta ficar mais de sete dias sem atualização válida, as janelas antigas são invalidadas e
 preparadas novamente para não deixar um intervalo sem cobertura.
 
-O índice conserva IDs públicos de comentário/autor/discussão, datas e metadados públicos de perfil e
+O índice conserva IDs públicos de comentário/autor/discussão, datas, contagem de upvotes (`likes`) e metadados públicos de perfil e
 postagem. Isso permite deduplicação e cálculos das três janelas. Não guarda mensagens, e-mails, IPs,
-tokens ou respostas brutas. Comentários anteriores à janela anual são removidos; perfis sem comentários
+tokens ou respostas brutas; o texto público dos 10 comentários com mais upvotes de cada período pronto é buscado na hora via `posts/details` apenas para esses vencedores. Comentários anteriores à janela anual são removidos; perfis sem comentários
 retidos também. O banco é cache de execução, **não** vai para o Pages nem para o Git.
 Como o repositório é público, seu cache não é um cofre de dados: só contém esse índice público mínimo.
 
@@ -81,10 +81,10 @@ durante uma restauração; reaplique os valores registrados. Não altere o blog 
 ## Contrato v1 e extensão de períodos
 
 A raiz continua com `schemaVersion: 1`, `updatedAt`, `timezone`, `window`, `totals`, `byHour`,
-`topCommenters` e `topThreads` da **semana**, para manter compatibilidade com a lateral e versões anteriores.
+`topCommenters`, `topThreads`, `topUpvotedAuthors` e `topComments` da **semana**, para manter compatibilidade com a lateral e versões anteriores.
 `byHour`/`peakHour` são mantidos por compatibilidade, mas não são mais exibidos pelo tema.
 
-A extensão `periods` contém `week`, `month`, `year` e `all`. Cada período pronto contém:
+A extensão `periods` contém `week`, `month`, `year` e `all`. Cada período pronto contém `totals`, `topThreads` (15), `topCommenters` (15) e, em semana/mês/ano, `topUpvotedAuthors` (até 10 pessoas com mais upvotes somados) e `topComments` (até 10 comentários com mais upvotes, com texto limpo, autor, data e link):
 
 ```json
 {

@@ -12,23 +12,36 @@ from zoneinfo import ZoneInfo
 END = timestamp('2026-12-11T15:00:00Z')
 
 
-def post(pid, days, author='10', thread='A'):
-    return {'id': str(pid), 'createdAt': iso(END - timedelta(days=days)), 'isApproved': True,
-            'author': {'id': author, 'name': 'Ana', 'profileUrl': 'https://disqus.com/by/ana/', 'avatar': {'cache': 'https://c.disquscdn.com/ana.jpg'}, 'email': 'nao-publicar@example.invalid'},
+def post(pid, days, author='10', thread='A', likes=0, message='Não guardar este texto', url=''):
+    data = {'id': str(pid), 'createdAt': iso(END - timedelta(days=days)), 'isApproved': True,
+            'likes': likes,
+            'author': {'id': author, 'name': 'Ana' if author == '10' else 'Pessoa ' + str(author), 'profileUrl': 'https://disqus.com/by/ana/', 'avatar': {'cache': 'https://c.disquscdn.com/ana.jpg'}, 'email': 'nao-publicar@example.invalid'},
             'thread': {'id': thread, 'title': 'Discussão ' + thread, 'link': 'https://recreiobr.blogspot.com/' + thread},
-            'message': 'Não guardar este texto', 'ipAddress': '192.0.2.1'}
+            'message': message, 'ipAddress': '192.0.2.1'}
+    if url:
+        data['url'] = url
+    return data
 
 
 class Client:
     def __init__(self):
         self.pages = [[post(1, 1), post(2, 8)], [post(3, 31, author='20', thread='B')], [post(4, 364, thread='C')]]
         self.fresh = [post(1, 1)]
+        self.details = {}
         self.calls = []
         self.requests, self.request_limit = 0, 400
 
     def get(self, endpoint, params):
         self.calls.append((endpoint, params.copy()))
         self.requests += 1
+        if endpoint == 'posts/details':
+            pid = str(params['post'])
+            if pid in self.details:
+                return {'code': 0, 'response': self.details[pid]}
+            for item in self.fresh + [p for page in self.pages for p in page]:
+                if str(item['id']) == pid:
+                    return {'code': 0, 'response': copy.deepcopy(item)}
+            raise StatsError('Comentário não encontrado.')
         if endpoint == 'forums/listThreads':
             return {'code': 0, 'cursor': {'hasNext': False}, 'response': [
                 {'id': 'A', 'title': 'Discussão A', 'link': 'https://recreiobr.blogspot.com/A', 'posts': 30000, 'isDeleted': False},
@@ -178,6 +191,64 @@ class PeriodTests(unittest.TestCase):
         with self.assertRaises(StatsError):
             backfill(self.client, db, 'recreio', END)
         self.assertEqual(period_summary(db, END, 365, ZoneInfo('America/Fortaleza'))['status'], 'collecting')
+
+    def test_upvoted_authors_and_top_comments_ranking(self):
+        comments = [post(str(100 + i), 0.1 * (i + 1), author=str(200 + i), thread='A', likes=20 - i,
+                         message=f'<p>Comentário {i} &amp; <b>opinião</b><br/>segunda linha</p>') for i in range(12)]
+        comments[0]['likes'] = 10
+        extra = post('999', 0.5, author='200', thread='A', likes=15, message='<p>Outro da mesma pessoa</p>')
+        zero = post('998', 0.2, author='300', thread='A', likes=0, message='<p>Sem curtidas</p>')
+        self.client.fresh = comments + [extra, zero]
+        self.client.pages = [[*comments, extra, zero, post('50', 20, author='201', thread='B', likes=30, message='<p>Mais curtido do mês</p>')]]
+        data = self.collect()
+        authors = data['periods']['week']['topUpvotedAuthors']
+        self.assertEqual(len(authors), 10)
+        self.assertEqual(authors[0]['name'], 'Pessoa 200')
+        self.assertEqual(authors[0]['upvotes'], 25)
+        self.assertNotIn('Pessoa 300', [a['name'] for a in authors])
+        top = data['periods']['week']['topComments']
+        self.assertEqual(len(top), 10)
+        self.assertEqual(top[0]['upvotes'], 19)
+        self.assertEqual(top[0]['text'], 'Comentário 1 & opinião\nsegunda linha')
+        self.assertEqual(top[0]['threadTitle'], 'Discussão A')
+        self.assertEqual(top[0]['url'], 'https://recreiobr.blogspot.com/A#comment-101')
+        self.assertEqual(data['topComments'], top)
+        self.assertEqual(data['topUpvotedAuthors'], authors)
+        detail_calls = [params['post'] for endpoint, params in self.client.calls if endpoint == 'posts/details']
+        self.assertEqual(len(detail_calls), len(set(detail_calls)))
+
+    def test_deleted_top_comment_is_skipped_on_details_check(self):
+        c1 = post('11', 1, author='10', likes=25, message='<p>Apagado</p>')
+        c2 = post('12', 2, author='20', likes=10, message='<p>Ativo</p>')
+        self.client.fresh = [c1, c2]
+        self.client.pages = [[c1, c2]]
+        self.client.details['11'] = {**c1, 'isDeleted': True}
+        data = self.collect()
+        self.assertEqual([c['id'] for c in data['periods']['week']['topComments']], ['12'])
+
+    def test_comment_messages_are_never_stored_in_sqlite_even_with_upvotes(self):
+        secret_msg = 'Texto privado que nao deve ir para o sqlite'
+        c = post('77', 1, author='10', likes=42, message=secret_msg)
+        self.client.fresh = [c]
+        self.client.pages = [[c]]
+        data = self.collect()
+        self.assertEqual(data['periods']['week']['topComments'][0]['text'], secret_msg)
+        self.assertNotIn(secret_msg.encode(), self.path.read_bytes())
+
+    def test_post_details_quota_error_does_not_fail_publish(self):
+        c = post('88', 1, author='10', likes=15, message='<p>Teste</p>')
+        self.client.fresh = [c]
+        self.client.pages = [[c]]
+        original = self.client.get
+        def fail_details(endpoint, params):
+            if endpoint == 'posts/details':
+                raise StatsRetryLater('Cota temporária')
+            return original(endpoint, params)
+        self.client.get = fail_details
+        data = self.collect()
+        self.assertEqual(data['periods']['week']['status'], 'ready')
+        self.assertEqual(data['periods']['week']['topComments'], [])
+        self.assertEqual(data['periods']['week']['topUpvotedAuthors'][0]['upvotes'], 15)
 
 
 if __name__ == '__main__':

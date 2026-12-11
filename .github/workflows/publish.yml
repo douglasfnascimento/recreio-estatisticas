@@ -35,9 +35,9 @@ jobs:
       - name: Restaurar índice mínimo de comentários
         uses: actions/cache/restore@v6
         with:
-          path: .state/periods-v2.sqlite
-          key: recreio-periods-v2-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: recreio-periods-v2-
+          path: .state/periods-v3.sqlite
+          key: recreio-periods-v3-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: recreio-periods-v3-
       - name: Conferir cálculos sem acessar a API
         run: python -m unittest discover -v -p 'test_*.py' 
       - name: Coletar comentários aprovados
@@ -46,13 +46,13 @@ jobs:
           DISQUS_FORUM: ${{ vars.DISQUS_FORUM || 'recreio' }}
           STATS_TIMEZONE: America/Fortaleza
           STATS_PREPARE_SECONDS: ${{ inputs.prepare_seconds || '480' }}
-        run: python period_stats.py --state .state/periods-v2.sqlite --output public/stats.json
+        run: python period_stats.py --state .state/periods-v3.sqlite --output public/stats.json
       - name: Preservar o progresso da preparação
-        if: always() && hashFiles('.state/periods-v2.sqlite') != ''
+        if: always() && hashFiles('.state/periods-v3.sqlite') != ''
         uses: actions/cache/save@v6
         with:
-          path: .state/periods-v2.sqlite
-          key: recreio-periods-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .state/periods-v3.sqlite
+          key: recreio-periods-v3-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Preparar publicação
         uses: actions/upload-pages-artifact@v4
         with:
