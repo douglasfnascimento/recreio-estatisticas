@@ -218,14 +218,12 @@ def backfill(client, db, forum, end, max_pages=300, max_seconds=480):
 def plain_comment_text(post: dict, limit: int = 400) -> str:
     """Extrai texto plano legível do comentário vencedor sem preservar HTML bruto."""
     raw = post.get('raw_message')
-    if isinstance(raw, str) and raw.strip():
-        text = raw
-    elif isinstance(post.get('message'), str):
-        body = re.sub(r'</p>\s*<p[^>]*>', '\n\n', post['message'], flags=re.IGNORECASE)
-        body = re.sub(r'<br\s*/?>', '\n', body, flags=re.IGNORECASE)
-        text = html.unescape(re.sub(r'<[^>]+>', '', body))
-    else:
+    source = raw if isinstance(raw, str) and raw.strip() else post.get('message')
+    if not isinstance(source, str):
         return ''
+    body = re.sub(r'</p>\s*<p[^>]*>', '\n\n', source, flags=re.IGNORECASE)
+    body = re.sub(r'<br\s*/?>', '\n', body, flags=re.IGNORECASE)
+    text = html.unescape(re.sub(r'<[^>]+>', '', body))
     lines = [re.sub(r'[ \t]+', ' ', line).strip() for line in text.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
     cleaned = re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
     if not cleaned:

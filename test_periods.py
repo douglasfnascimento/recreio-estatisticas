@@ -197,6 +197,7 @@ class PeriodTests(unittest.TestCase):
                          message=f'<p>Comentário {i} &amp; <b>opinião</b><br/>segunda linha</p>') for i in range(12)]
         comments[0]['likes'] = 10
         extra = post('999', 0.5, author='200', thread='A', likes=15, message='<p>Outro da mesma pessoa</p>')
+        extra['raw_message'] = '<i>It&#x27;s</i> <b>raw</b>'
         zero = post('998', 0.2, author='300', thread='A', likes=0, message='<p>Sem curtidas</p>')
         self.client.fresh = comments + [extra, zero]
         self.client.pages = [[*comments, extra, zero, post('50', 20, author='201', thread='B', likes=30, message='<p>Mais curtido do mês</p>')]]
@@ -210,6 +211,7 @@ class PeriodTests(unittest.TestCase):
         self.assertEqual(len(top), 10)
         self.assertEqual(top[0]['upvotes'], 19)
         self.assertEqual(top[0]['text'], 'Comentário 1 & opinião\nsegunda linha')
+        self.assertEqual(next(item for item in top if item['id'] == '999')['text'], "It's raw")
         self.assertEqual(top[0]['threadTitle'], 'Discussão A')
         self.assertEqual(top[0]['url'], 'https://recreiobr.blogspot.com/A#comment-101')
         self.assertEqual(data['topComments'], top)
