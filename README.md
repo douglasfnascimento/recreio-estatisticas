@@ -141,3 +141,7 @@ local de cinco minutos do tema, isso pode adiar a visualização de uma atualiza
 Verificar: primeira execução disparada pelo cron, conclusão da carga anual, destinos de URLs históricas
 no domínio antigo e comparação editorial de uma amostra de datas/contagens com o Disqus. Confira o estado `ready/collecting`
 no JSON antes de considerar um período completo. Datas da API sem offset são tratadas como UTC.
+
+## Revisão: quinze pessoas aclamadas
+
+`topUpvotedAuthors` agora inclui até quinze pessoas por período, ordenadas pela soma de curtidas dos comentários daquele recorte. `topComments` continua sendo coletado e publicado para uso futuro, embora o tema tenha retirado sua exibição. Nenhuma mudança de banco, credenciais, janelas ou identidade de threads.

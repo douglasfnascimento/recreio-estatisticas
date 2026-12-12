@@ -194,7 +194,7 @@ class PeriodTests(unittest.TestCase):
 
     def test_upvoted_authors_and_top_comments_ranking(self):
         comments = [post(str(100 + i), 0.1 * (i + 1), author=str(200 + i), thread='A', likes=20 - i,
-                         message=f'<p>Comentário {i} &amp; <b>opinião</b><br/>segunda linha</p>') for i in range(12)]
+                         message=f'<p>Comentário {i} &amp; <b>opinião</b><br/>segunda linha</p>') for i in range(16)]
         comments[0]['likes'] = 10
         extra = post('999', 0.5, author='200', thread='A', likes=15, message='<p>Outro da mesma pessoa</p>')
         extra['raw_message'] = '<i>It&#x27;s</i> <b>raw</b>'
@@ -203,7 +203,7 @@ class PeriodTests(unittest.TestCase):
         self.client.pages = [[*comments, extra, zero, post('50', 20, author='201', thread='B', likes=30, message='<p>Mais curtido do mês</p>')]]
         data = self.collect()
         authors = data['periods']['week']['topUpvotedAuthors']
-        self.assertEqual(len(authors), 10)
+        self.assertEqual(len(authors), 15)
         self.assertEqual(authors[0]['name'], 'Pessoa 200')
         self.assertEqual(authors[0]['upvotes'], 25)
         self.assertNotIn('Pessoa 300', [a['name'] for a in authors])

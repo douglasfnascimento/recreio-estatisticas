@@ -347,7 +347,7 @@ def period_summary(db, end, days, tz, client=None, post_cache=None):
     people = db.execute('''SELECT a.name,count(*) AS n,a.profile,a.avatar FROM comments c JOIN authors a ON a.id=c.author
       WHERE c.created>=? AND c.created<? GROUP BY a.id ORDER BY n DESC,a.name COLLATE NOCASE,a.id LIMIT 15''', bounds).fetchall()
     upvoted_people = db.execute('''SELECT a.name,SUM(c.likes) AS n,a.profile,a.avatar FROM comments c JOIN authors a ON a.id=c.author
-      WHERE c.created>=? AND c.created<? GROUP BY a.id HAVING n>0 ORDER BY n DESC,a.name COLLATE NOCASE,a.id LIMIT 10''', bounds).fetchall()
+      WHERE c.created>=? AND c.created<? GROUP BY a.id HAVING n>0 ORDER BY n DESC,a.name COLLATE NOCASE,a.id LIMIT 15''', bounds).fetchall()
     top = thread_rows(db, threads[:15])
     result = {'status': 'ready', 'updatedAt': iso(end), 'window': window,
               'totals': {'comments': count, 'activeCommenters': active, 'activeThreads': len(threads),
