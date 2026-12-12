@@ -84,7 +84,7 @@ A raiz continua com `schemaVersion: 1`, `updatedAt`, `timezone`, `window`, `tota
 `topCommenters`, `topThreads`, `topUpvotedAuthors` e `topComments` da **semana**, para manter compatibilidade com a lateral e versões anteriores.
 `byHour`/`peakHour` são mantidos por compatibilidade, mas não são mais exibidos pelo tema.
 
-A extensão `periods` contém `week`, `month`, `year` e `all`. Cada período pronto contém `totals`, `topThreads` (15), `topCommenters` (15) e, em semana/mês/ano, `topUpvotedAuthors` (até 10 pessoas com mais upvotes somados) e `topComments` (até 10 comentários com mais upvotes, com texto limpo, autor, data e link):
+A extensão `periods` contém `week`, `month`, `year` e `all`. Cada período pronto contém `totals`, `topThreads` (15), `topCommenters` (15) e, em semana/mês/ano, `topUpvotedAuthors` (até 15 pessoas com mais upvotes somados) e `topComments` (até 10 comentários com mais upvotes, com texto limpo, autor, data e link):
 
 ```json
 {
